@@ -97,11 +97,14 @@ RESEARCH_PROMPT = (
     "Before you plan anything, see how others have built something like it. Search, read a few pages, and "
     "come back with what you found."
 )
-RESEARCH_NOTES_PROMPT = "Your notes: what did you learn? Anything that surprised you or changed your plan."
 RESOURCES_QUESTION = (
-    "Which pages helped? Add each link, one at a time. They become your README's Further resources, and "
-    "you can come back to them while you build."
+    "Which pages helped? Add each link, one at a time. Next you'll say what you took from each one, and "
+    "Stepwise cites them in APA style at the end of your README, under Citations and Attributions."
 )
+SOURCE_QUESTION = ("What did you take from this source? What did you learn, and did anything surprise you or "
+                   "change your plan?")
+RESEARCH_SECTION = "What I learned from research"
+CITATIONS_SECTION = "Citations and Attributions"
 SEARCH_URL = "https://www.google.com/search?q="
 
 
@@ -112,7 +115,8 @@ RUN_FAILED ="It didn't run. Read the error above. In your own words, what went w
 TESTS_FAILED = "Some tests failed. Which one, and is the test wrong or the app?"
 
 # README sections in the order they appear. Build plan, Project structure and Testing are built
-# from lists (steps, files, tests) as well as answers.
+# from lists (steps, files, tests) as well as answers; What I learned from research and Citations
+# and Attributions from the research links and a note on each.
 SECTIONS = [
     "About",
     "Why I built this",
@@ -129,7 +133,7 @@ SECTIONS = [
     "Challenges and what I learned",
     "Roadmap",
     "What I learned from research",
-    "Further resources",
+    "Citations and Attributions",
 ]
 
 # Sections that only exist once the app is built; README Part Two appends whichever are missing.
@@ -157,7 +161,6 @@ class Question:
 
 QUESTIONS: dict[int, list[Question]] = {
     1: [
-        Question("research.notes", RESEARCH_NOTES_PROMPT, "What I learned from research"),
         Question("idea.use", "Walk through using your app once, start to finish. What does the user see, and what do they do?",
                  "About"),
         Question("idea.why", "Why are you building this, and why build it yourself?",

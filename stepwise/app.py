@@ -17,7 +17,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Footer, Input, Label, Markdown, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import choices
+from . import choices, cite
 from .answer import AnswerArea, AnswerChoice, AnswerLine, SavesAnswer
 from .coding import CodePanel
 from .pages import Page, page_done, page_missing, pages
@@ -144,6 +144,8 @@ class StepwiseApp(App):
         here = self.pages[self.page]
         self.project.log("view", stage=stage, page=here.key or here.kind, item=here.item or None,
                          ahead=self.ahead or None)
+        if stage == 1:
+            self.look_up_sources()
         self.refresh_chrome()
         container = self.query_one("#stage", VerticalScroll)
         await container.remove_children()
@@ -255,6 +257,23 @@ class StepwiseApp(App):
         sidebar.add_option(Option(Text(f"{mark} Finish", style="" if finished else "dim"), id=f"stage:{TOTAL + 1}"))
         sidebar.highlighted = highlight or min(self.current, TOTAL) - 1
 
+    # --- citations -----------------------------------------------------
+
+    def look_up_sources(self) -> None:
+        """Reads each research link's page in the background, for its citation."""
+        def done() -> None:
+            try:
+                self.call_from_thread(self.sources_looked_up)
+            except RuntimeError:  # Stepwise quit before the lookup finished
+                pass
+        cite.look_up(self.project.meta, self.project.items("resources"), done)
+
+    def sources_looked_up(self) -> None:
+        self.project.write_notes()
+        self.schedule_preview()
+        for citation in self.query(CitationNote):
+            citation.show()
+
     # --- saving --------------------------------------------------------
 
     def save_all(self) -> None:
@@ -332,6 +351,8 @@ class StepwiseApp(App):
             if page.key == "stack.built" and (picks := choices.built_with(p.answer)):
                 widgets.append(Static("\n".join(line.removeprefix("- ") for line in picks), classes="quote",
                                       markup=False))
+            if page.key == f"source{page.item}.notes":
+                widgets.append(CitationNote(p, page.item))
             widgets.append(AnswerArea(page.key, p.answer(page.key), page.placeholder))
             if page.key.startswith("pseudo") and page.key[6:].isdigit():
                 widgets.append(Static(f"Pseudocode words: {PSEUDO_WORDS}", classes="hint"))
@@ -394,6 +415,40 @@ class StepwiseApp(App):
         widgets.append(AnswerChoice(page.key, choices.options(page.key, answer), answer(page.key)))
         widgets.append(Static("↑↓ choose · Enter or click pick · Tab, Enter next page", classes="hint"))
         return widgets
+
+
+class CitationNote(Vertical):
+    """A research source on its own page: the link, and how Stepwise cites it."""
+
+    def __init__(self, project: Project, n: int):
+        super().__init__(classes="citation")
+        self.project = project
+        self.n = n
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="citation-link", classes="quote", markup=False)
+        yield Static(id="citation-apa", classes="hint", markup=False)
+
+    def on_mount(self) -> None:
+        self.show()
+
+    def show(self) -> None:
+        resources = self.project.items("resources")
+        if self.n > len(resources):
+            return
+        resource = resources[self.n - 1]
+        source = cite.sources(self.project.meta, [resource])[0]
+        self.query_one("#citation-link", Static).update(resource)
+        if not source.url:
+            note = "This isn't a link, so it's listed in your citations as you wrote it."
+        elif not cite.load(self.project.meta).get(resource):
+            note = "Looking this page up to cite it…"
+        else:
+            plain = re.sub(r"\\(.)|\*", lambda m: m.group(1) or "", source.reference())  # Markdown to text
+            note = f"Cited in your README (APA 7) as: {plain}"
+            if not source.found:
+                note += "\nStepwise couldn't read this page, so the citation only has what its address shows."
+        self.query_one("#citation-apa", Static).update(note)
 
 
 class ReadmePanel(Vertical):

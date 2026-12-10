@@ -2,10 +2,11 @@
 
 from dataclasses import dataclass, replace
 
-from . import choices
+from . import choices, cite
 from .prereqs import check_state, deps_missing
 from .stages import (BUILT_WHY, FILES_QUESTION, INTENT_QUESTION, LAST_BUILT, PSEUDO_PLACEHOLDER, QUESTION,
-                     RESEARCH_PROMPT, TESTS_QUESTION, TEST_PLACEHOLDER)
+                     CITATIONS_SECTION, RESEARCH_PROMPT, RESEARCH_SECTION, SOURCE_QUESTION, TESTS_QUESTION,
+                     TEST_PLACEHOLDER)
 from .store import Project
 
 
@@ -72,6 +73,10 @@ STEP_PSEUDO = waiting_for("steps", 2, "where you write it in plain words",
 STEP_CODE = waiting_for("steps", 2, "where you write its code",
                         "Step 1 of 3: …\nYour pseudo-code\nWhich file does this step go in?\n"
                         "The file, live as you save it\n☐ It's written and saved")
+SOURCE_NOTES = Page("empty", "resources", label="No sources yet",
+                    note="Each link from the Research page gets its own page here, where you say what you "
+                         "took from it. Add your links on the Research page first.",
+                    placeholder="Source 1 of 2: …\nWhat did you take from this source?")
 TEST_PSEUDO = waiting_for("tests", 7, "where you write it in plain words",
                           "Test 1 of 2: …\n\nGIVEN…, WHEN…, THEN…")
 TEST_CODE = waiting_for("tests", 7, "where you write its code",
@@ -82,11 +87,13 @@ TEST_CODE = waiting_for("tests", 7, "where you write its code",
 def pages(project: Project, stage: int) -> list[Page]:
     if stage > LAST_BUILT:
         return [Page("done", label="Done")]
-    steps, tests = project.steps(), project.tests()
+    steps, tests, sources = project.steps(), project.tests(), project.items("resources")
     if stage == 1:
         return [Page("answer", "intent", INTENT_QUESTION, "the opening line", label="Description"),
-                Page("list", "resources", RESEARCH_PROMPT, "Further resources", label="Research"),
-                question("research.notes", label="What I learned"),
+                Page("list", "resources", RESEARCH_PROMPT, CITATIONS_SECTION, label="Research"),
+                *([Page("answer", f"source{n}.notes", SOURCE_QUESTION, RESEARCH_SECTION,
+                        note=f"Source {n} of {len(sources)}", label=f"Source {n}: {cite.short(source)}", item=n)
+                   for n, source in enumerate(sources, 1)] or [SOURCE_NOTES]),
                 question("idea.use"), question("idea.why")]
     if stage == 2:
         return [Page("list", "steps", section="Build plan", label="Your steps"), question("steps.walk"), question("steps.later")]

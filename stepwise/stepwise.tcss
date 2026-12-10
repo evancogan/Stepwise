@@ -145,7 +145,7 @@ AnswerChoice:focus {
 
 /* A Vertical is as tall as the visible stage by default, and hides what doesn't fit. Panels grow
    with their content instead, so the stage scrolls to show all of it. */
-.readme-panel, .run-panel, .code-panel, .check-panel, .deps-panel {
+.readme-panel, .run-panel, .code-panel, .check-panel, .deps-panel, .citation {
     height: auto;
 }
 
@@ -282,4 +282,8 @@ NameScreen {
 
 .congrats-panel Button {
     margin-top: 1;
+}
+
+.citation {
+    margin-bottom: 1;
 }

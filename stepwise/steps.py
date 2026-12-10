@@ -97,6 +97,8 @@ class StepEditor(Vertical):
 
     def save(self) -> None:
         self.project.set_items(self.list_name, self.steps, self.extras)
+        if self.list_name == "resources":
+            self.app.look_up_sources()
         self.app.schedule_preview()
         self.app.refresh_sidebar()
 

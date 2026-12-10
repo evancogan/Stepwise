@@ -4,10 +4,10 @@ Stepwise only supplies the headings that frame each answer."""
 import re
 from collections.abc import Mapping
 
-from . import choices
+from . import choices, cite
 from .languages import detect
 from .prereqs import dependency_file
-from .stages import PART_TWO_SECTIONS, QUESTIONS, SECTIONS
+from .stages import CITATIONS_SECTION, PART_TWO_SECTIONS, QUESTIONS, RESEARCH_SECTION, SECTIONS
 from .store import Project
 
 PLACEHOLDER = "Your answer will appear here."
@@ -54,6 +54,7 @@ def draft(project: Project, live: Mapping[str, str] | None = None, here: str | N
         out.append(intent)
 
     steps, tests = project.steps(), project.tests()
+    sources = cite.sources(project.meta, project.items("resources"))
     questions = [q for stage in sorted(QUESTIONS) for q in QUESTIONS[stage] if q.section]
     for section in SECTIONS:
         body = []
@@ -79,9 +80,19 @@ def draft(project: Project, live: Mapping[str, str] | None = None, here: str | N
             lines += [highlight(line) for line in libraries] if here == "deps" else libraries
             if lines:
                 body.append("\n".join(lines))
-        if section == "Further resources" and (links := project.items("resources")):
-            listing = "\n".join(f"- {link}" for link in links)
-            body.append(highlight(listing) if here == "list:resources" else listing)
+        if section == RESEARCH_SECTION:
+            if legacy := project.answer("research.notes").strip():  # from before each source had its own note
+                body.append(legacy)
+            for n, source in enumerate(sources, 1):
+                key = f"source{n}.notes"
+                if note := (live[key] if key in live else project.answer(key)).strip():
+                    note = cite.with_citation(note, source.in_text())
+                    body.append(highlight(note) if key == here else note)
+                elif key == here:
+                    body.append(f"***{PLACEHOLDER}***")
+        if section == CITATIONS_SECTION and sources:
+            # Not highlight(): an entry with no author starts with its italic title, which reads as a list marker.
+            body += [f"**{entry}**" if here == "list:resources" else entry for entry in cite.references(sources)]
         if section == "Testing" and tests:
             done = [bool(project.answer(f"test{n}.done")) for n in range(1, len(tests) + 1)]
             body.append(checklist(tests, done, list_here("tests")))

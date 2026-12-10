@@ -4,6 +4,7 @@ Layout, inside the project folder:
   .stepwise/state           key=value lines: name, stage (furthest stage reached), README hashes, run outcomes
   .stepwise/<list>.txt      one item per line, for the steps, files and tests lists
   .stepwise/answers/*.txt   one file per answer: intent, each question's key, and per-item answers
+  .stepwise/citations.json  what each research link's page says about itself (title, authors, date), for citing it
   .stepwise/usage.jsonl     one JSON event per line: how the user moved through Stepwise
   .stepwise/.gitignore      keeps the usage log out of git, so the answers can be committed without it
   notes.md                  every answer, rebuilt on each save (in .stepwise/ if the folder has a notes.md of its own)
@@ -20,8 +21,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import cite
 from .choices import shown
-from .stages import INTENT_QUESTION, LAST_BUILT, QUESTIONS, TITLES
+from .stages import CITATIONS_SECTION, INTENT_QUESTION, LAST_BUILT, QUESTIONS, TITLES
 
 META = ".stepwise"
 
@@ -31,7 +33,7 @@ META = ".stepwise"
 ITEM_KEYS = {
     "steps": ["pseudo{n}", "code{n}.file", "code{n}.done", "code{n}.stuck"],
     "files": [],
-    "resources": [],
+    "resources": ["source{n}.notes"],
     "tests": ["test{n}.pseudo", "test{n}.done", "test{n}.stuck"],
 }
 
@@ -206,6 +208,10 @@ class Project:
         for n in range(len(items) + 1, old_count + 1):
             for key in ITEM_KEYS[name]:
                 (self.answers / f"{key.format(n=n)}.txt").unlink(missing_ok=True)
+        if name == "resources" and len(items) != old_count:
+            # How many sources the user cites, kept for Stepwise's own records and never shown.
+            self.set("citations", str(len(items)))
+            self.log("citations", count=len(items))
         if name == "files":
             for file_name, _ in self.files():
                 self.create_file(file_name)
@@ -363,8 +369,14 @@ class Project:
             parts = []
             if stage == 1 and self.answer("intent"):
                 parts.append(f"**{INTENT_QUESTION}**\n\n{self.answer('intent')}\n")
-            if stage == 1 and self.items("resources"):
-                parts.append("**Further resources**\n\n" + "".join(f"- {r}\n" for r in self.items("resources")))
+            if stage == 1 and (resources := self.items("resources")):
+                for n, resource in enumerate(resources, 1):
+                    if text := self.answer(f"source{n}.notes"):
+                        parts.append(f"**What I took from source {n}, {resource}**\n\n{text}\n")
+                references = cite.references(cite.sources(self.meta, resources))
+                parts.append(f"**{CITATIONS_SECTION}**\n\n" + "".join(f"{r}\n\n" for r in references))
+            if stage == 1 and (text := self.answer("research.notes")):  # from before each source had its own note
+                parts.append(f"**Your notes: what did you learn?**\n\n{text}\n")
             if stage == 2 and steps:
                 parts.append("**Steps**\n\n" + "".join(f"{n}. {s}\n" for n, s in enumerate(steps, 1)))
             if stage == 3:
