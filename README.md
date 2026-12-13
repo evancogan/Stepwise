@@ -56,7 +56,7 @@ Stepwise has ten stages. Each page asks one thing, and the answers build your RE
 1. **Idea.** Pin your app down before you build anything.
    - Describe your app in a sentence or two. Who is it for, and what does it do for them?
    - Research: a button searches for "how to build your own" plus your app's name, and you add the links that helped. Stepwise reads each page's title, author, date and site, and cites them in APA 7 under the README's Citations and Attributions, at the end.
-   - One page per source: what did you take from it? Each note goes in the README's What I learned from research, ending with its in-text citation, like (Doe, 2023).
+   - One page per source: what did you take from it? Each note goes in the README's What I learned from research, ending with its in-text citation, like (Doe, 2023). If Stepwise got the author, date, title or site wrong, or couldn't find them, Edit citation on the same page corrects them.
    - Walk through using your app once, start to finish. What does the user see, and what do they do?
    - Why are you building this, and why build it yourself?
 2. **Step Breakdown.** Break the app into steps, in the order you'll build them. Each step should end in something you can run or see.

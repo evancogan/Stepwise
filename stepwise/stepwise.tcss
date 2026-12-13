@@ -287,3 +287,21 @@ NameScreen {
 .citation {
     margin-bottom: 1;
 }
+
+.citation-form {
+    height: auto;
+    border-left: thick $accent;
+    padding: 0 1;
+}
+
+.citation-buttons {
+    height: auto;
+}
+
+.citation-buttons Button {
+    margin-right: 1;
+}
+
+.citation-error {
+    color: $error;
+}

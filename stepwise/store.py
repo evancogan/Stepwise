@@ -4,7 +4,8 @@ Layout, inside the project folder:
   .stepwise/state           key=value lines: name, stage (furthest stage reached), README hashes, run outcomes
   .stepwise/<list>.txt      one item per line, for the steps, files and tests lists
   .stepwise/answers/*.txt   one file per answer: intent, each question's key, and per-item answers
-  .stepwise/citations.json  what each research link's page says about itself (title, authors, date), for citing it
+  .stepwise/citations.json  what each research link's page says about itself (title, authors, date), for citing it,
+                            and the user's corrections to it
   .stepwise/usage.jsonl     one JSON event per line: how the user moved through Stepwise
   .stepwise/.gitignore      keeps the usage log out of git, so the answers can be committed without it
   notes.md                  every answer, rebuilt on each save (in .stepwise/ if the folder has a notes.md of its own)
