@@ -24,8 +24,8 @@ from .pages import Page, page_done, page_missing, pages
 from .prereqs import CheckPanel, DependencyPanel
 from .readme import draft, part_two
 from .runner import RunPanel
-from .stages import (INTROS, LANGUAGE_RANKED, LAST_BUILT, PHONE_NOTE, PSEUDO_PRIMER, PSEUDO_WORDS, PSEUDOCODE_URL,
-                     RESOURCES_QUESTION, SEARCH_URL, TEST_PRIMER, TITLES, search_query)
+from .stages import (CITATIONS_SECTION, INTROS, LANGUAGE_RANKED, LAST_BUILT, PHONE_NOTE, PSEUDO_PRIMER, PSEUDO_WORDS,
+                     PSEUDOCODE_URL, RESOURCES_QUESTION, SEARCH_URL, TEST_PRIMER, TITLES, search_query)
 from .steps import StepEditor
 from .store import Project, git_root, projects_dir, slugify
 
@@ -312,12 +312,16 @@ class StepwiseApp(App):
         here = self.pages[self.page]
         focus = {"answer": here.key, "choice": here.key, "list": f"list:{here.key}", "code": f"code:{here.key}:{here.item}",
                  "deps": "deps"}.get(here.kind)
+        section, citing = here.section, None
+        if (note := next(iter(self.query(CitationNote)), None)) and note.editing:
+            # With its citation open for editing, a source's page writes its entry in the reference list.
+            focus, section, citing = f"cite:{note.n}", CITATIONS_SECTION, note.typed()
         live = {field.key: field.text for field in self.answer_fields()}
         markdown = self.query_one("#preview-md", Markdown)
-        await markdown.update(draft(self.project, live, focus))
+        await markdown.update(draft(self.project, live, focus, citing))
         # Keep the part of the README this page writes in view.
-        if here.section and here.section != "the opening line":
-            markdown.goto_anchor(anchor(here.section))
+        if section and section != "the opening line":
+            markdown.goto_anchor(anchor(section))
         else:
             preview.scroll_home(animate=False)
 
@@ -480,6 +484,25 @@ class CitationNote(Vertical):
         self.query_one("#citation-edit").display = bool(source.url) and not self.query_one("#citation-form").display
         self.query_one("#citation-reset").display = source.edited
 
+    @property
+    def editing(self) -> bool:
+        return bool(self.query_one("#citation-form").display)
+
+    def typed(self) -> dict:
+        """The citation as typed in the form so far. A date that can't be read yet (half typed) keeps
+        the one saved, so the preview doesn't jump to n.d. mid-word."""
+        value = lambda name: " ".join(self.query_one(f"#citation-{name}", Input).value.split())
+        when = cite.typed_date(value("date"))
+        if when is None:
+            when = cite.sources(self.project.meta, [self.resource])[0].date
+        return {"authors": [a.strip() for a in value("authors").split(";") if a.strip()], "date": when,
+                "title": value("title"), "site": value("site")}
+
+    @on(Input.Changed, "#citation-form Input")
+    def typing(self, event: Input.Changed) -> None:
+        event.stop()
+        self.app.schedule_preview()
+
     def open_form(self) -> None:
         source = cite.sources(self.project.meta, [self.resource])[0]
         self.query_one("#citation-authors", Input).value = "; ".join(source.authors)
@@ -489,12 +512,14 @@ class CitationNote(Vertical):
         self.query_one("#citation-error", Static).update("")
         self.query_one("#citation-form").display = True
         self.show()
+        self.app.schedule_preview()
         self.query_one("#citation-authors", Input).focus()
 
     def close_form(self) -> None:
         self.query_one("#citation-form").display = False
         self.show()
         self.query_one("#citation-edit", Button).focus()
+        self.app.schedule_preview()
 
     def changed(self, edited: dict | None) -> None:
         cite.edit(self.project.meta, self.resource, edited)
@@ -503,16 +528,13 @@ class CitationNote(Vertical):
         self.close_form()
 
     def save(self) -> None:
-        value = lambda name: " ".join(self.query_one(f"#citation-{name}", Input).value.split())
-        when = cite.typed_date(value("date"))
-        if when is None:
+        if cite.typed_date(self.query_one("#citation-date", Input).value) is None:
             self.query_one("#citation-error", Static).update(
                 "That date isn't one Stepwise can read. Try 2023, March 2023 or March 5, 2023.")
             self.query_one("#citation-date", Input).focus()
             return
-        authors = [a.strip() for a in value("authors").split(";") if a.strip()]
         before = cite.sources(self.project.meta, [self.resource])[0]
-        edited = {"authors": authors, "date": when, "title": value("title"), "site": value("site")}
+        edited = self.typed()
         fixed = [k for k, was in (("authors", before.authors), ("date", before.date), ("title", before.title),
                                   ("site", before.site)) if edited[k] != was]
         self.project.log("citation_edit", item=self.n, fields=fixed, found=before.found)

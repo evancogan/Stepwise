@@ -29,10 +29,12 @@ def checklist(items: list[str], done: list[bool], here: int | None) -> str:
     return "\n".join(highlight(line) if here in (-1, i) else line for i, line in enumerate(lines))
 
 
-def draft(project: Project, live: Mapping[str, str] | None = None, here: str | None = None) -> str:
+def draft(project: Project, live: Mapping[str, str] | None = None, here: str | None = None,
+          citing: dict | None = None) -> str:
     """`live` holds answers still being typed (not yet saved). `here` is what's on screen: a
-    question key, "list:<name>" or "code:<steps|tests>:<n>". Its text is highlighted, or shown
-    as a highlighted placeholder while empty, so the user sees where their writing lands."""
+    question key, "list:<name>", "code:<steps|tests>:<n>" or "cite:<n>" (a source's citation being
+    edited). Its text is highlighted, or shown as a highlighted placeholder while empty, so the user
+    sees where their writing lands. `citing` holds the citation being edited, as typed so far."""
     live = live or {}
     kind, _, target = (here or "").partition(":")
 
@@ -55,6 +57,10 @@ def draft(project: Project, live: Mapping[str, str] | None = None, here: str | N
 
     steps, tests = project.steps(), project.tests()
     sources = cite.sources(project.meta, project.items("resources"))
+    citing_n = int(target) if kind == "cite" else 0
+    if citing is not None and 0 < citing_n <= len(sources):
+        known = cite.load(project.meta).get(sources[citing_n - 1].resource, {})
+        sources[citing_n - 1] = cite.Source(sources[citing_n - 1].resource, {**known, "edited": citing})
     questions = [q for stage in sorted(QUESTIONS) for q in QUESTIONS[stage] if q.section]
     for section in SECTIONS:
         body = []
@@ -92,7 +98,9 @@ def draft(project: Project, live: Mapping[str, str] | None = None, here: str | N
                     body.append(f"***{PLACEHOLDER}***")
         if section == CITATIONS_SECTION and sources:
             # Not highlight(): an entry with no author starts with its italic title, which reads as a list marker.
-            body += [f"**{entry}**" if here == "list:resources" else entry for entry in cite.references(sources)]
+            lit = sources if here == "list:resources" else sources[citing_n - 1:citing_n] if citing_n else []
+            body += [f"**{s.reference()}**" if any(s is x for x in lit) else s.reference()
+                     for s in sorted(sources, key=cite.Source.sort_key)]
         if section == "Testing" and tests:
             done = [bool(project.answer(f"test{n}.done")) for n in range(1, len(tests) + 1)]
             body.append(checklist(tests, done, list_here("tests")))
