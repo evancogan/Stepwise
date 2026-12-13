@@ -5,6 +5,9 @@ and keeps what it found in .stepwise/citations.json. The README's Citations and 
 is built from that, and each "what I learned" note ends with its source's in-text citation. A page
 Stepwise can't read is still cited, from its address alone, and anything typed that isn't a link is
 listed as written.
+
+The user can correct any of it on the source's page: their authors, date, title and site are kept
+under "edited" and used in place of what was read, and a link they've edited isn't looked up again.
 """
 
 import json
@@ -18,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 FILE = "citations.json"
+EDITABLE = ("authors", "date", "title", "site")  # what the user can correct, on each source's page
 TIMEOUT = 8  # seconds per page
 MAX_BYTES = 800_000  # enough for the <head> of almost any page
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -63,19 +67,44 @@ def load(meta: Path) -> dict[str, dict]:
         return {}
 
 
+def _write(meta: Path, known: dict) -> None:
+    tmp = _path(meta).with_suffix(".tmp")
+    tmp.write_text(json.dumps(known, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(_path(meta))
+
+
 def _store(meta: Path, resource: str, found: dict) -> None:
     with _lock:
         known = load(meta)
+        if edited := known.get(resource, {}).get("edited"):  # the user's own version outlives a new lookup
+            found = {**found, "edited": edited}
         known[resource] = found
-        tmp = _path(meta).with_suffix(".tmp")
-        tmp.write_text(json.dumps(known, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        tmp.replace(_path(meta))
+        _write(meta, known)
+
+
+def edit(meta: Path, resource: str, edited: dict | None) -> None:
+    """Keeps the user's own authors, date, title and site for a source, used in place of what Stepwise
+    read from the page. None drops them, going back to what was read."""
+    with _lock:
+        known = load(meta)
+        entry = dict(known.get(resource, {}))
+        if edited is None:
+            entry.pop("edited", None)
+        else:
+            entry["edited"] = {k: edited.get(k, [] if k == "authors" else "") for k in EDITABLE}
+            entry.setdefault("retrieved", date.today().isoformat())
+        if entry:
+            known[resource] = entry
+        else:
+            known.pop(resource, None)
+        _write(meta, known)
 
 
 def look_up(meta: Path, resources: list[str], done: Callable[[], None] | None = None) -> None:
     """Fetches, in one background thread, each link that hasn't been looked up yet, then calls `done`."""
     known = load(meta)
-    todo = [r for r in resources if as_url(r) and r not in _tried and not known.get(r, {}).get("found")]
+    todo = [r for r in resources if as_url(r) and r not in _tried
+            and not known.get(r, {}).get("found") and "edited" not in known.get(r, {})]
     if not todo:
         return
     _tried.update(todo)
@@ -88,6 +117,11 @@ def look_up(meta: Path, resources: list[str], done: Callable[[], None] | None = 
             done()
 
     threading.Thread(target=work, daemon=True).start()
+
+
+def forget_tried(resource: str) -> None:
+    """Lets a link be looked up again this session, as when the user drops their edits to its citation."""
+    _tried.discard(resource)
 
 
 # --- reading a page --------------------------------------------------------
@@ -202,18 +236,60 @@ def details(html: str) -> dict:
     }
 
 
-def parse_date(text: str) -> str:
-    """"2023-03-05T10:00Z", "2023/03/05" or "March 5, 2023" -> "2023-03-05"; just "2023" stays a year."""
-    text = text.strip()
-    if m := re.match(r"(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?", text):
-        year, month, day = m.groups()
-        return "-".join(f"{int(p):02d}" if i else p for i, p in enumerate((year, month, day)) if p)
-    for pattern in ("%B %d, %Y", "%b %d, %Y", "%d %B %Y", "%d %b %Y"):
-        try:
-            return datetime.strptime(text, pattern).date().isoformat()
-        except ValueError:
-            continue
+_DAY_FORMATS = ("%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y")
+_MONTH_FORMATS = ("%B %Y", "%b %Y")
+_NUMERIC_DATE = r"(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?"
+
+
+def _iso(year: str, month: str | None = None, day: str | None = None) -> str:
+    """"2023", "3", "5" -> "2023-03-05", as far as it's given; "" when the date doesn't exist."""
+    try:
+        date(int(year), int(month or 1), int(day or 1))
+    except ValueError:
+        return ""
+    return "-".join(f"{int(p):02d}" if i else p for i, p in enumerate((year, month, day)) if p)
+
+
+def _named_date(text: str) -> str:
+    """"March 5, 2023" or "5 Mar 2023" -> "2023-03-05"; "March 2023" -> "2023-03"."""
+    text = text.replace(".", "")
+    for patterns, size in ((_DAY_FORMATS, 10), (_MONTH_FORMATS, 7)):
+        for pattern in patterns:
+            try:
+                return datetime.strptime(text, pattern).date().isoformat()[:size]
+            except ValueError:
+                continue
     return ""
+
+
+def parse_date(text: str) -> str:
+    """A date as a page gives it: "2023-03-05T10:00Z", "2023/03/05" or "March 5, 2023" -> "2023-03-05";
+    just "2023" stays a year. A month or day that can't be right is dropped, keeping the year."""
+    text = text.strip()
+    if m := re.match(_NUMERIC_DATE, text):
+        year, month, day = m.groups()
+        return _iso(year, month, day) or _iso(year, month) or year
+    return _named_date(text)
+
+
+def typed_date(text: str) -> str | None:
+    """A date the user typed: "2023", "March 2023", "March 5, 2023" or "2023-03-05" -> ISO, as far as
+    given. "" for no date (left empty, or "n.d."), and None for something that isn't a date."""
+    text = " ".join(text.split())
+    if text.lower().replace(".", "") in ("", "nd"):
+        return ""
+    if m := re.fullmatch(_NUMERIC_DATE, text):
+        return _iso(*m.groups()) or None
+    return _named_date(text) or None
+
+
+def readable_date(iso: str) -> str:
+    """"2023-03-05" -> "March 5, 2023", the way the user would type it."""
+    parts = iso.split("-") if iso else []
+    if len(parts) < 2:
+        return iso
+    month = MONTHS[int(parts[1]) - 1]
+    return f"{month} {int(parts[2])}, {parts[0]}" if len(parts) > 2 else f"{month} {parts[0]}"
 
 
 # --- APA 7 -----------------------------------------------------------------
@@ -300,8 +376,12 @@ class Source:
         self.resource = resource
         self.url = as_url(resource)
         self.found = bool(found.get("found"))
+        self.edited = isinstance(found.get("edited"), dict)
+        if self.edited:  # the user's own version, taken as typed
+            found = {**found, **found["edited"]}
         site = found.get("site", "").strip()
-        self.title, self.site = _clean_title(" ".join(found.get("title", "").split()), site)
+        title = " ".join(found.get("title", "").split())
+        self.title, self.site = (title, site) if self.edited else _clean_title(title, site)
         if self.url and not self.site:
             self.site = host(self.url)
         self.authors = [a for a in found.get("authors", []) if a.strip() and a.lower() != self.site.lower()]

@@ -418,7 +418,8 @@ class StepwiseApp(App):
 
 
 class CitationNote(Vertical):
-    """A research source on its own page: the link, and how Stepwise cites it."""
+    """A research source on its own page: the link, how Stepwise cites it, and a form to correct that
+    when the page didn't say (or Stepwise misread) its authors, date, title or site."""
 
     def __init__(self, project: Project, n: int):
         super().__init__(classes="citation")
@@ -428,27 +429,122 @@ class CitationNote(Vertical):
     def compose(self) -> ComposeResult:
         yield Static(id="citation-link", classes="quote", markup=False)
         yield Static(id="citation-apa", classes="hint", markup=False)
+        yield Button("Edit citation", id="citation-edit", classes="citation-open")
+        with Vertical(id="citation-form", classes="citation-form"):
+            yield Label("Author(s)", classes="minor")
+            yield Input(id="citation-authors", placeholder="e.g. Jane Doe; Sam Lee, or an organization's name")
+            yield Static("Separate people with a semicolon. Leave it empty if the page names no author.",
+                         classes="hint")
+            yield Label("Date published", classes="minor")
+            yield Input(id="citation-date", placeholder="e.g. 2023, March 2023 or March 5, 2023")
+            yield Static("Leave it empty if the page has no date; it's cited as n.d.", classes="hint")
+            yield Label("Title", classes="minor")
+            yield Input(id="citation-title")
+            yield Label("Website", classes="minor")
+            yield Input(id="citation-site", placeholder="e.g. MDN Web Docs")
+            yield Static(id="citation-error", classes="citation-error", markup=False)
+            with Horizontal(classes="citation-buttons"):
+                yield Button("Save citation", id="citation-save", variant="primary")
+                yield Button("Cancel", id="citation-cancel")
+                yield Button("Use what Stepwise found", id="citation-reset")
 
     def on_mount(self) -> None:
+        self.query_one("#citation-form").display = False
         self.show()
 
-    def show(self) -> None:
+    @property
+    def resource(self) -> str | None:
         resources = self.project.items("resources")
-        if self.n > len(resources):
+        return resources[self.n - 1] if self.n <= len(resources) else None
+
+    def show(self) -> None:
+        if (resource := self.resource) is None:
             return
-        resource = resources[self.n - 1]
         source = cite.sources(self.project.meta, [resource])[0]
         self.query_one("#citation-link", Static).update(resource)
         if not source.url:
-            note = "This isn't a link, so it's listed in your citations as you wrote it."
+            note = ("This isn't a link, so it's listed in your citations as you wrote it. To change it, "
+                    "edit it on the Research page.")
         elif not cite.load(self.project.meta).get(resource):
             note = "Looking this page up to cite it…"
         else:
             plain = re.sub(r"\\(.)|\*", lambda m: m.group(1) or "", source.reference())  # Markdown to text
             note = f"Cited in your README (APA 7) as: {plain}"
-            if not source.found:
+            if source.edited:
+                note += "\nYou've edited this citation."
+            elif not source.found:
                 note += "\nStepwise couldn't read this page, so the citation only has what its address shows."
+            if not source.edited and not self.query_one("#citation-form").display:
+                note += "\nIf the author, date or title is wrong or missing, edit the citation."
         self.query_one("#citation-apa", Static).update(note)
+        self.query_one("#citation-edit").display = bool(source.url) and not self.query_one("#citation-form").display
+        self.query_one("#citation-reset").display = source.edited
+
+    def open_form(self) -> None:
+        source = cite.sources(self.project.meta, [self.resource])[0]
+        self.query_one("#citation-authors", Input).value = "; ".join(source.authors)
+        self.query_one("#citation-date", Input).value = cite.readable_date(source.date)
+        self.query_one("#citation-title", Input).value = source.title
+        self.query_one("#citation-site", Input).value = source.site
+        self.query_one("#citation-error", Static).update("")
+        self.query_one("#citation-form").display = True
+        self.show()
+        self.query_one("#citation-authors", Input).focus()
+
+    def close_form(self) -> None:
+        self.query_one("#citation-form").display = False
+        self.show()
+        self.query_one("#citation-edit", Button).focus()
+
+    def changed(self, edited: dict | None) -> None:
+        cite.edit(self.project.meta, self.resource, edited)
+        self.project.write_notes()
+        self.app.schedule_preview()
+        self.close_form()
+
+    def save(self) -> None:
+        value = lambda name: " ".join(self.query_one(f"#citation-{name}", Input).value.split())
+        when = cite.typed_date(value("date"))
+        if when is None:
+            self.query_one("#citation-error", Static).update(
+                "That date isn't one Stepwise can read. Try 2023, March 2023 or March 5, 2023.")
+            self.query_one("#citation-date", Input).focus()
+            return
+        authors = [a.strip() for a in value("authors").split(";") if a.strip()]
+        before = cite.sources(self.project.meta, [self.resource])[0]
+        edited = {"authors": authors, "date": when, "title": value("title"), "site": value("site")}
+        fixed = [k for k, was in (("authors", before.authors), ("date", before.date), ("title", before.title),
+                                  ("site", before.site)) if edited[k] != was]
+        self.project.log("citation_edit", item=self.n, fields=fixed, found=before.found)
+        self.changed(edited)
+
+    @on(Button.Pressed, "#citation-edit")
+    def edit_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.open_form()
+
+    @on(Button.Pressed, "#citation-save")
+    def save_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.save()
+
+    @on(Input.Submitted, "#citation-form Input")
+    def enter_pressed(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.save()
+
+    @on(Button.Pressed, "#citation-cancel")
+    def cancel_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.close_form()
+
+    @on(Button.Pressed, "#citation-reset")
+    def reset_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.project.log("citation_edit", item=self.n, reset=True)
+        self.changed(None)
+        cite.forget_tried(self.resource)
+        self.app.look_up_sources()  # it may never have been looked up, if it was edited first
 
 
 class ReadmePanel(Vertical):
